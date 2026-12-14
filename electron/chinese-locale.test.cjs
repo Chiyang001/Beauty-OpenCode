@@ -43,18 +43,23 @@ test('Both native Chinese dictionaries cover every current English fallback key'
       if (/\p{Script=Han}/u.test(value)) assert.equal(after.values[key], value, key);
   }
 });
-test('Every translated key exists upstream and keeps all interpolation placeholders', () => {
+test('Active translations keep all interpolation placeholders across desktop versions', () => {
   for (const kind of ['ui', 'app']) for (const [key, value] of Object.entries(translations[kind])) {
+    if (!Object.hasOwn(english[kind],key)) continue; // Retained for earlier releases.
     assert.equal(typeof english[kind][key], 'string', key);
     assert.deepEqual(tokens(value), tokens(english[kind][key]), key);
   }
 });
 test('Built-in plugin Chinese covers all supported descriptors without altering English', () => {
   const source = arc.read(main).toString(), plugins = pluginObjects(source);
-  assert.equal(plugins.length, 13);
+  const descriptors = translations.plugins.filter(p => p.keys.every(k => source.includes(k)));
+  assert.deepEqual(plugins.map(p=>p.translation.keys[0]).sort(), descriptors.map(p=>p.keys[0]).sort());
+  const files = pluginLocaleFiles(source, plugins);
   for (const {english, translation} of plugins) {
-    assert.deepEqual(Object.keys(translation.zh).sort(), Object.keys(english).sort());
-    for (const [key, value] of Object.entries(translation.zh)) assert.deepEqual(tokens(value), tokens(english[key]), key);
+    const file = [...files].find(([,zh]) => zh === translation.zh)?.[0];
+    const native = file ? localeObjects(arc.read('out/renderer/assets/'+file).toString(),translation.zh)[0].values : {};
+    assert.deepEqual(Object.keys(english).filter(key => !(key in native) && !(key in translation.zh)), [], translation.keys[0]);
+    for (const [key, value] of Object.entries(translation.zh)) assert.deepEqual(tokens(value), tokens(english[key] ?? ''), key);
   }
   const localized = localizePluginChinese(source);
   assert.deepEqual(pluginObjects(localized).map(p => p.english), plugins.map(p => p.english));
@@ -71,7 +76,7 @@ test('Archive migration includes Chinese chunks while English and other locale d
 });
 test('Lazy built-in plugin language chunks fill English fallbacks and retain existing Chinese', () => {
   const files = pluginLocaleFiles(arc.read(main).toString());
-  assert.equal(files.size, 10);
+  assert.equal(files.size, arc.read(main).includes('data-slot=settings-window-shell') ? 9 : 10);
   for (const [file, overrides] of files) {
     const source = arc.read('out/renderer/assets/' + file).toString();
     const result = localizeChinese(source, overrides), dict = localeObjects(result, overrides)[0].values;

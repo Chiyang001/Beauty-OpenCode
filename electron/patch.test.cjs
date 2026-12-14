@@ -35,7 +35,8 @@ test('Native v2 migrates complete assets and follows renamed build symbols',()=>
   const code=result.replacements[main].toString();
   assert(!code.includes('beautyNativeServers'),'Sidebar does not mount custom server controls');
   assert(!code.includes('panel.prepend(serverControls)'),'Server form is not inserted ahead of the sidebar header');
-  assert(code.includes("add('服务器管理…','settings',()=>navigate('/?beautyOverview=1'))"),'Native server management stays accessible from the menu');
+  const servers=source.includes('data-slot=settings-window-shell')?"settingsSurface.open('servers')":"navigate('/?beautyOverview=1')";
+  assert(code.includes("add('服务器管理…','settings',()=>"+servers+")"),'Native server management stays accessible from the menu');
   assert(code.includes('beauty-session-more'),'Session rows expose the menu trigger');
   assert(code.includes("add('永久删除','trash',()=>remove.click())"),'Menu retains confirmed permanent deletion');
   assert(code.includes('sessions.session.rename(ServerConnection.key(home.server.focused()),session,value)'),'Menu uses native session rename');
@@ -57,7 +58,8 @@ test('Session status discovery supports both notification APIs and renamed contr
   assert(code.includes('notification.session.'));
   for(const api of ['unread','unseenCount']){
     const changed=code.replace(/notification\.session\.(?:unseenCount|unread)/g,'notification.session.'+api).replace('function '+binding+'(','function renamedStatus(');
-    const variant=source.slice(0,controller.start)+changed+source.slice(controller.end);
+    // Some builds also export the UI helper. Keep the old export binding valid.
+    const variant=source.slice(0,controller.start)+changed+source.slice(controller.end)+'\nconst '+binding+'=renamedStatus;';
     assert.equal(discover(variant).aliases.nativeSessionStatus,'renamedStatus');
     const result=patch.build({index:arc.index,read:n=>n===main?Buffer.from(variant):arc.read(n)});
     assert(result.replacements[main].toString().includes('nativeSessionStatus=renamedStatus'));

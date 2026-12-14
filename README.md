@@ -14,12 +14,12 @@ Beauty OpenCode 是为 **Windows Electron 版 OpenCode** 制作的独立布局�
 
 ## 界面预览
 
-<p align="center"><img src="screenshots/opencode-2.2.0-home.png" width="960" alt="OpenCode 2.2.0 全新主页"></p>
+<p align="center"><img src="screenshots/opencode-2.5.1-home.png" width="960" alt="OpenCode 2.5.1 全新主页"></p>
 <p align="center"><em>项目与最近聊天集中展示，常驻侧栏让切换更直接。</em></p>
 
 | 桌面切换工具 | 设置与主题 |
 | :---: | :---: |
-| ![Electron 切换工具](screenshots/electron-switcher.png) | ![浅色设置页](screenshots/opencode-2.2.0-settings-light.png) |
+| ![Electron 切换工具](screenshots/switcher-2.5.1.png) | ![浅色设置页](screenshots/opencode-2.5.1-settings-light.png) |
 
 ## 你可以做什么
 
@@ -43,7 +43,7 @@ Beauty OpenCode 是为 **Windows Electron 版 OpenCode** 制作的独立布局�
 
 ## 兼容与恢复
 
-- 适用于 Windows Electron OpenCode，已在 **2.2.0** 原包上完成补丁完整性、恢复和真实界面验证。保留 **2.0.x** 语义挂载及 **1.18.x** 旧架构适配。
+- 适用于 Windows Electron OpenCode，已在 **2.5.1** 和 **2.2.0** 原包上验证补丁完整性、恢复和界面交互。保留 **2.0.x** 语义挂载及 **1.18.x** 旧架构适配。
 - 支持 `@opencode-ai/desktop` 和 `@opencode/desktop` 包名。应用前检查资源结构与挂载点，结构变化时会停止写入。后续版本的兼容性取决于其结构。
 - 原始备份为 `resources/app.asar.beauty-original`，校验记录为 `resources/beauty-opencode.json`。
 - 使用 SHA-256 校验、临时文件及原子替换。OpenCode 运行期间拒绝修改。资源被升级或被其他程序修改时，拒绝用旧备份覆盖。
@@ -95,6 +95,8 @@ npm run build
 3.1.10 修复移除项目时传给新版隐藏接口的参数，项目行支持右键打开菜单，与对话行保持一致。
 
 3.1.11 补齐 OpenCode 2.2.0 简体中文语言包，覆盖时间轴、后台活动、文件更改、其他设置和内置模块；快捷键列表中缓存的英文命令名称随中文界面翻译。模型列表取消 Recent 分组，模型仍按提供商展示。保留模型、品牌、快捷键和文件路径等原名。
+
+OpenCode 2.5.1 适配修复了新版资源识别、主页切换、独立设置窗口和模型列表。窄窗口下项目栏可以展开和收起，输入区保留模型与发送按钮。切换工具跟随系统缩放，按可用屏幕尺寸调整窗口，后台执行补丁写入与校验。
 
 | 路径 | 用途 |
 | --- | --- |

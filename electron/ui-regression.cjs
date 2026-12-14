@@ -1,8 +1,39 @@
 // Run with Electron: verify the real theme patches through Chromium's CSS cascade.
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, ipcMain } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
+
+async function checkSwitcher() {
+  const win = new BrowserWindow({show:false, autoHideMenuBar:true,
+    webPreferences:{preload:path.join(__dirname,'preload.cjs'),backgroundThrottling:false}});
+  ipcMain.handle('inspect',()=>({
+    valid:true,mode:'classic',adapter:'native-v2',folder:'C:\\OpenCode',message:'OpenCode 2.5.1'
+  }));
+  try {
+    await win.loadFile(path.join(__dirname,'index.html'));
+    for (const [width,height] of [[1200,820],[1120,760],[840,640],[780,590]]) {
+      win.setSize(width,height);
+      const view = await win.webContents.executeJavaScript(`(async()=>{
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        await document.fonts.ready;
+        await document.querySelector('#preview').decode();
+        const root=document.documentElement;
+        const fits=node=>node.scrollHeight<=node.clientHeight+1 && node.scrollWidth<=node.clientWidth+1;
+        return {
+          overflow:root.scrollWidth>innerWidth || root.scrollHeight>innerHeight,
+          cards:[...document.querySelectorAll('.mode')].every(fits),
+          fonts:[...document.querySelectorAll('.mode p,input,#status,#apply,#launch')].every(node=>parseFloat(getComputedStyle(node).fontSize)>=14),
+          actions:document.querySelector('#apply').getBoundingClientRect().bottom<=innerHeight
+        };
+      })()`);
+      assert.deepEqual(view,{overflow:false,cards:true,fonts:true,actions:true},'Switcher '+width+'x'+height);
+    }
+  } finally {
+    ipcMain.removeHandler('inspect');
+    win.destroy();
+  }
+}
 
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false, width: 1000, height: 800,
@@ -196,7 +227,8 @@ app.whenReady().then(async () => {
     assert(timeline.streamed - timeline.scrolled <= 8, 'Streaming layout reads stay bounded');
     assert.equal(timeline.marks, 2);
     assert.equal(timeline.afterDispose, timeline.disposed, 'Disposal cancels pending refresh');
-    console.log('Chromium UI regressions passed: native colors, pending state, slider contrast, scrollbar, sidebar widths and streaming timeline');
+    await checkSwitcher();
+    console.log('Chromium UI regressions passed: native colors, pending state, slider contrast, scrollbar, sidebar widths, streaming timeline and switcher layout');
     app.exit(0);
   } catch (error) {
     console.error(error);

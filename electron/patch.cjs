@@ -3,7 +3,8 @@ const {Archive,sha,digest}=require('./asar.cjs');
 // Electron's fs resolves bundled ASAR entries; original-fs is only for external archives.
 const assetFs=require('node:fs');
 const root=path.join(__dirname,'..'),asset=name=>assetFs.readFileSync(path.join(root,'assets',name));
-const defaultFolder=path.join(process.env.LOCALAPPDATA||'','Programs','@opencode-aidesktop');
+const folders=['@opencode-aidesktop','@opencodedesktop','OpenCode'].map(name=>path.join(process.env.LOCALAPPDATA||'','Programs',name));
+const defaultFolder=folders.find(dir=>fs.existsSync(path.join(dir,'OpenCode.exe'))&&fs.existsSync(paths(dir).a))||folders[0];
 function paths(folder){const a=path.join(folder,'resources','app.asar');return {a,b:a+'.beauty-original',m:path.join(folder,'resources','beauty-opencode.json')};}
 const supportedPackage=name=>['@opencode-ai/desktop','@opencode/desktop'].includes(name);
 const presetIds=['cyber','wind','forest','latte','midnight','mono','ocean','sakura'];
@@ -22,7 +23,67 @@ function build(arc){const pkg=JSON.parse(arc.read('package.json'));if(!supported
 // never minifier symbols, release numbers, or hashed chunk names.
 function buildNativeV2(arc,pkg,html,script,style,source){return require('./native-v2.cjs').migrate(arc,pkg,html,script,style,source,asset,Object.fromEntries(presetIds.map(id=>['out/renderer/assets/beauty-themes/'+id+'.png',presetImage(id)])));}
 async function running(folder){const exe=path.join(folder,'OpenCode.exe').replaceAll("'","''");const {stdout}=await promisify(execFile)('powershell.exe',['-NoProfile','-Command',`Get-CimInstance Win32_Process -Filter "Name = 'OpenCode.exe'" | Where-Object { $_.ExecutablePath -eq '${exe}' } | Select-Object -ExpandProperty ProcessId`],{windowsHide:true,timeout:15000});return !!stdout.trim();}
-function inspect(folder){try{const {a,b,m}=paths(folder);if(!fs.existsSync(a))return {mode:'unknown',message:'请选择 OpenCode 安装目录',valid:false};const state=fs.existsSync(m)?JSON.parse(fs.readFileSync(m)):null,hash=digest(a);if(state){if(!fs.existsSync(b)||digest(b)!==state.original)throw Error('原版备份缺失或损坏');if(![state.original,state.patched,state.previous].includes(hash))throw Error('OpenCode 资源已变更，请先适配新版本');return {valid:true,mode:hash===state.original?'classic':'modern',update:state.revision!==revision(),adapter:state.adapter||(state.version.startsWith('2.')?'native-v2':'legacy'),message:'OpenCode '+state.version};}const pkg=JSON.parse(new Archive(a).read('package.json'));return {valid:supportedPackage(pkg.name),mode:'classic',adapter:pkg.name==='@opencode/desktop'?'native-v2':'legacy',message:'OpenCode '+pkg.version};}catch(err){return {valid:false,mode:'unknown',message:err.message};}}
-function applySync(folder,mode){const {a,b,m}=paths(folder),previous=fs.existsSync(m)?fs.readFileSync(m):null,state=previous?JSON.parse(previous):null,current=digest(a);if(state){if(!fs.existsSync(b)||digest(b)!==state.original)throw Error('原版备份损坏');if(![state.original,state.patched,state.previous].includes(current))throw Error('资源已被修改，停止切换');}else if(fs.existsSync(b))throw Error('备份缺少校验记录');const temp=a+'.beauty-tmp',metaTemp=m+'.tmp';if(mode==='classic'){if(!state)return;fs.copyFileSync(b,temp);fs.renameSync(temp,a);fs.unlinkSync(m);fs.unlinkSync(b);return;}const arc=new Archive(state?b:a),{pkg,replacements,adapter}=build(arc),original=digest(state?b:a);if(!state)fs.copyFileSync(a,b);try{arc.repack(temp,replacements);const check=new Archive(temp);for(const [name,data] of Object.entries(replacements))if(!check.read(name).equals(data))throw Error('写入校验失败');const next={version:pkg.version,adapter:adapter||'legacy',patchVersion:2,revision:revision(),original,patched:digest(temp),previous:current};fs.writeFileSync(metaTemp,JSON.stringify(next,null,2));fs.renameSync(metaTemp,m);fs.renameSync(temp,a);}catch(err){fs.rmSync(temp,{force:true});fs.rmSync(metaTemp,{force:true});if(digest(a)===current){if(previous)fs.writeFileSync(m,previous);else{fs.rmSync(m,{force:true});fs.rmSync(b,{force:true});}}throw err;}}
+function inspect(folder){try{const {a,b,m}=paths(folder);if(!fs.existsSync(a))return {mode:'unknown',message:'请选择 OpenCode 安装目录',valid:false};const state=fs.existsSync(m)?JSON.parse(fs.readFileSync(m)):null;if(!state&&fs.existsSync(b))throw Error('备份缺少校验记录，已停止切换');if(state){const hash=digest(a);if(!fs.existsSync(b)||digest(b)!==state.original)throw Error('原版备份缺失或损坏');if(![state.original,state.patched,state.previous].includes(hash))throw Error('OpenCode 资源已变更，请先适配新版本');return {valid:true,mode:hash===state.original?'classic':'modern',update:state.revision!==revision(),adapter:state.adapter||(state.version.startsWith('2.')?'native-v2':'legacy'),message:'OpenCode '+state.version};}const pkg=JSON.parse(new Archive(a).read('package.json'));return {valid:supportedPackage(pkg.name),mode:'classic',adapter:pkg.name==='@opencode/desktop'?'native-v2':'legacy',message:'OpenCode '+pkg.version};}catch(err){return {valid:false,mode:'unknown',message:err.message};}}
+function assertClosed(folder){
+  const exe=path.resolve(folder,'OpenCode.exe');
+  if(!fs.existsSync(exe))return; // Archive-only fixtures.
+  const ids=require('node:child_process').execFileSync('powershell.exe',[
+    '-NoProfile','-Command',
+    'Get-CimInstance Win32_Process -ErrorAction Stop -Filter "Name = \'OpenCode.exe\'" | Where-Object { $_.ExecutablePath -eq $env:BEAUTY_TARGET_EXE } | Select-Object -ExpandProperty ProcessId'
+  ],{env:{...process.env,BEAUTY_TARGET_EXE:exe},windowsHide:true,timeout:15000,encoding:'utf8'});
+  if(ids.trim())throw Error('请先完全退出 OpenCode，再切换模式');
+}
+function applySync(folder,mode){
+  if(!['classic','modern'].includes(mode))throw Error('无效模式');
+  assertClosed(folder);
+  const {a,b,m}=paths(folder),previous=fs.existsSync(m)?fs.readFileSync(m):null;
+  const state=previous?JSON.parse(previous):null,current=digest(a);
+  if(state){
+    if(!fs.existsSync(b)||digest(b)!==state.original)throw Error('原版备份损坏');
+    if(![state.original,state.patched,state.previous].includes(current))throw Error('资源已被修改，停止切换');
+  }else if(fs.existsSync(b))throw Error('备份缺少校验记录');
+  const temp=a+'.beauty-tmp',metaTemp=m+'.tmp';
+  const checkTarget=()=>{
+    if(digest(a)!==current)throw Error('切换期间资源已变更，请重新检查安装目录');
+    assertClosed(folder);
+  };
+  if(mode==='classic'){
+    if(!state)return;
+    try{
+      fs.copyFileSync(b,temp);
+      if(digest(temp)!==state.original)throw Error('恢复校验失败');
+      checkTarget();
+      fs.renameSync(temp,a);
+      fs.unlinkSync(m);fs.unlinkSync(b);
+    }finally{fs.rmSync(temp,{force:true});}
+    return;
+  }
+  const arc=new Archive(state?b:a),original=sha(arc.data);
+  if(original!==(state?.original??current))throw Error('资源已被修改，停止切换');
+  const {pkg,replacements,adapter}=build(arc);
+  let created=false,metadataChanged=false;
+  try{
+    arc.repack(temp,replacements);
+    const check=new Archive(temp);
+    for(const [name,data] of Object.entries(replacements)){
+      if(!check.read(name).equals(data))throw Error('写入校验失败：'+name);
+    }
+    const next={version:pkg.version,adapter:adapter||'legacy',patchVersion:2,revision:revision(),original,patched:sha(check.data),previous:current};
+    checkTarget();
+    if(!state){fs.copyFileSync(a,b,fs.constants.COPYFILE_EXCL);created=true;}
+    if(digest(b)!==original)throw Error('原版备份校验失败');
+    fs.writeFileSync(metaTemp,JSON.stringify(next,null,2));
+    fs.renameSync(metaTemp,m);metadataChanged=true;
+    fs.renameSync(temp,a);
+  }catch(err){
+    fs.rmSync(temp,{force:true});fs.rmSync(metaTemp,{force:true});
+    if(metadataChanged){
+      if(previous)fs.writeFileSync(m,previous);
+      else fs.rmSync(m,{force:true});
+    }
+    if(created&&digest(a)===current)fs.rmSync(b,{force:true});
+    throw err;
+  }
+}
 module.exports={paths,revision,build,inspect,applySync,running,defaultFolder};
 

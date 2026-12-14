@@ -20,7 +20,11 @@ function beautyPresetInit(){
     mode=nextMode;const root=document.documentElement;root.dataset.beautyPreset=selected;
     for(const key of keys){root.style.removeProperty(key);document.body.style.removeProperty(key);}
     for(const key of ['--beauty-accent','--beauty-button-on-accent','--beauty-bubble','--beauty-wallpaper-shade'])root.style.removeProperty(key);
-    const preset=presets.find(p=>p.id===selected);if(selected==='default')return;
+    const preset=presets.find(p=>p.id===selected);
+    if(selected==='default'){
+      window.api?.setBackgroundColor(mode==='light'?'#f4f4f5':'#202127');
+      return;
+    }
     const [base,rail,surface,hover,border,muted,text,accent,bubble]=preset[mode];
     for(const key of keys){
       let color;const hex=key.slice('--beauty-c-'.length);
@@ -38,6 +42,16 @@ function beautyPresetInit(){
     root.style.setProperty('--beauty-wallpaper-shade',mode==='light'?base+'b3':base+'99');
     window.api?.setBackgroundColor(rail);
   };
+  window.addEventListener('storage',event=>{
+    if(event.key==='beauty.preset'){
+      selected=presets.find(item=>item.id===event.newValue)?.id||'default';
+      apply(mode);
+      window.dispatchEvent(new Event('beauty:preset-changed'));
+      window.beautyWallpaper?.refresh();
+    }
+    if(event.key==='beauty.wallpaper-source'||event.key==='beauty.wallpaper-change')
+      void window.beautyWallpaper?.reload();
+  });
   return window.beautyPresets={
     list:()=>presets,current:()=>selected,
     image:id=>id==='default'?null:new URL('./assets/beauty-themes/'+id+'.png',document.baseURI).href,

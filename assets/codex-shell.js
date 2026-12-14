@@ -161,15 +161,18 @@ function BeautyHome() {
   const home=createHomeController(); const projects=createHomeProjectsController(home);
   const root=beautyElement('section','beauty-home');
   root.append(beautyWordmark());
-  root.append(beautyElement('h1','','我们开始做点什么？'));
-  root.append(beautyButton('打开项目','folder',()=>{const conn=home.server.focused(); if(conn) projects.project.choose(conn);},'beauty-home-project'));
+  root.append(beautyElement('h1','','今天想做点什么？'));
+  const actions=beautyElement('div','beauty-home-actions');
+  const chat=beautyButton('新聊天','edit',()=>home.project.openNewSession(),'beauty-home-chat');
+  createEffect(()=>{chat.hidden=!home.project.newSession();});
+  actions.append(chat,beautyButton('打开项目','folder',()=>{const conn=home.server.focused(); if(conn) projects.project.choose(conn);},'beauty-home-project'));
+  root.append(actions);
   return root;
 }
 function createBeautyShell() {
   const theme=useTheme();
   createEffect(()=>{
     document.documentElement.dataset.beautyTheme=theme.mode();
-    window.api?.setBackgroundColor(theme.mode()==='light'?'#f4f4f5':'#202127');
     beautyPresetInit().apply(theme.mode());
   });
   const home=createHomeController(); const projects=createHomeProjectsController(home);
@@ -179,9 +182,16 @@ function createBeautyShell() {
   const [pins,setPins]=createSignal(beautyRead('beauty.pins',[]));
   const [removedIDs,setRemovedIDs]=createSignal(new Set());
   const keyFor=id=>(home.server.focused()?ServerConnection.key(home.server.focused()):'local')+':'+id;
-  const goHome=()=>{setView('home');setCollapsed(false);navigate('/');};
+  const compact=matchMedia('(max-width: 767px)');
+  const goHome=()=>{setView('home');setCollapsed(compact.matches);navigate('/');};
   const [sidebarWidth,setSidebarWidth]=createSignal(beautySidebarWidth(beautyRead('beauty.sidebarWidth',312)));
-  const [collapsed,setCollapsed]=createSignal(false); const [folded,setFolded]=createSignal(new Set());
+  const [collapsed,setCollapsed]=createSignal(compact.matches); const [folded,setFolded]=createSignal(new Set());
+  let desktopCollapsed=false;
+  const changeSize=()=>setCollapsed(compact.matches||desktopCollapsed);
+  compact.addEventListener('change',changeSize);
+  onCleanup(()=>compact.removeEventListener('change',changeSize));
+  createEffect(()=>{const closed=collapsed();if(!compact.matches)desktopCollapsed=closed;});
+  const dismissDrawer=()=>{if(compact.matches)setCollapsed(true);};
   const [collapsedSections,setCollapsedSections]=createSignal(new Set(beautyRead('beauty.collapsedSections',[])));
   const [projectPins,setProjectPins]=createSignal(beautyRead('beauty.projectPins',[]));
   const [projectNames,setProjectNames]=createSignal(beautyRead('beauty.projectNames',{}));
@@ -241,10 +251,21 @@ function createBeautyShell() {
   let removeComposer;onMount(()=>{if(typeof beautyNativeComposerMount==='function')removeComposer=beautyNativeComposerMount();});onCleanup(()=>removeComposer?.());
   const shell=beautyElement('aside','beauty-shell'); shell.id='beauty-shell';
   const rail=beautyElement('nav','beauty-rail'); rail.setAttribute('aria-label','主导航');
-  const startNew=()=>{setRecent(false);home.project.openNewSession();};
+  const startNew=()=>{
+    dismissDrawer();
+    if(!home.project.newSession()){
+      const conn=home.server.focused();if(conn)projects.project.choose(conn);
+      return;
+    }
+    setRecent(false);home.project.openNewSession();
+  };
+  const openList=recent=>{
+    if(location.pathname==='/settings')navigate('/');
+    setRecent(recent);setCollapsed(false);
+  };
   rail.append(beautyButton('主页','home',goHome,'beauty-icon-only beauty-rail-home'));
-  rail.append(beautyButton('最近聊天','history',()=>{setRecent(true);setCollapsed(false);},'beauty-icon-only'));
-  rail.append(beautyButton('项目','folder',()=>{setRecent(false);setCollapsed(false);},'beauty-icon-only'));
+  rail.append(beautyButton('最近聊天','history',()=>openList(true),'beauty-icon-only'));
+  rail.append(beautyButton('项目','folder',()=>openList(false),'beauty-icon-only'));
   rail.append(beautyButton('添加项目','plus',()=>{const c=home.server.focused();if(c)projects.project.choose(c);},'beauty-icon-only'));
   const spacer=beautyElement('div','beauty-rail-spacer');rail.append(spacer);
   rail.append(beautyButton('设置','settings',()=>projects.utility.settings(),'beauty-icon-only'));
@@ -272,14 +293,25 @@ function createBeautyShell() {
     const add=(label,icon,action)=>popup.append(beautyButton(label,icon,()=>{setMenu(null);action();}));
     if(value==='文件'){add('服务器管理…','settings',()=>navigate('/?beautyOverview=1'));add('新聊天','edit',startNew);add('打开项目…','folder',()=>{const c=home.server.focused();if(c)projects.project.choose(c);});add('设置…','settings',()=>projects.utility.settings());add('新窗口','plus',()=>window.api?.runDesktopMenuAction('window.new'));}
     if(value==='编辑'){for(const [label,cmd] of [['撤销','undo'],['重做','redo'],['剪切','cut'],['复制','copy'],['粘贴','paste'],['全选','selectAll']]) add(label,'',()=>window.api?.runDesktopMenuAction('edit.'+cmd));}
-    if(value==='视图'){add(collapsed()?'展开侧栏':'收起侧栏','panel',()=>setCollapsed(!collapsed()));add('最近聊天','history',()=>{setRecent(true);setCollapsed(false);});add('放大','plus',()=>window.api?.runDesktopMenuAction('view.zoomIn'));add('缩小','minus',()=>window.api?.runDesktopMenuAction('view.zoomOut'));add('重置缩放','reset',()=>window.api?.runDesktopMenuAction('view.resetZoom'));add('OpenCode 原生首页','home',()=>navigate('/?beautyOverview=1'));}
+    if(value==='视图'){add(collapsed()?'展开侧栏':'收起侧栏','panel',()=>setCollapsed(!collapsed()));add('最近聊天','history',()=>openList(true));add('放大','plus',()=>window.api?.runDesktopMenuAction('view.zoomIn'));add('缩小','minus',()=>window.api?.runDesktopMenuAction('view.zoomOut'));add('重置缩放','reset',()=>window.api?.runDesktopMenuAction('view.resetZoom'));add('OpenCode 原生首页','home',()=>navigate('/?beautyOverview=1'));}
     if(value==='帮助'){add('OpenCode 帮助','help',()=>projects.utility.help());}
   }
   const queryClient=useQueryClient();const refreshNames=()=>queryClient.invalidateQueries({queryKey:home.server.focusedSync().homeSessions.indexKey});
   const removedSessions=event=>{const detail=readSessionTabsRemovedDetail(event);if(!detail)return;const conn=home.server.focused();if(!conn||(detail.server&&detail.server!==ServerConnection.key(conn)))return;const ids=detail.sessionIDs;setRemovedIDs(new Set([...removedIDs(),...ids.map(keyFor)]));for(const id of ids)home.server.focusedSync().homeSessions.remove(id);const next=pins().filter(id=>!ids.some(sid=>id===keyFor(sid)));localStorage.setItem('beauty.pins',JSON.stringify(next));setPins(next);void refreshNames();};
   createEffect(on(()=>home.server.focusedContext(),ctx=>{if(ctx)void refreshNames();}));
-  const pointer=e=>{if(!toolbar.contains(e.target)&&!popup.contains(e.target)&&!head.contains(e.target))setMenu(null);};
-  const key=e=>{if(e.key==='Escape')setMenu(null);};
+  const pointer=e=>{
+    if(!toolbar.contains(e.target)&&!popup.contains(e.target)&&!head.contains(e.target))setMenu(null);
+    if(!shell.contains(e.target)&&!e.target.closest?.('.beauty-project-menu,[role="dialog"]'))dismissDrawer();
+  };
+  const key=e=>{
+    if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='b'&&location.pathname!=='/settings'){
+      e.preventDefault();e.stopImmediatePropagation();toggleSidebar();return;
+    }
+    if(e.key!=='Escape')return;
+    if(menu())setMenu(null);
+    // OpenCode keeps the closed mobile drawer mounted with role="dialog".
+    else if(e.target!==search&&!document.querySelector('.beauty-project-menu,[role="dialog"]:not([data-closed],[hidden],[aria-hidden="true"])'))dismissDrawer();
+  };
   const toggleSidebar=()=>setCollapsed(!collapsed());
   const command=useCommand();command.register('beauty-shell',()=>[{id:'sidebar.toggle',title:'切换侧栏',category:'view',onSelect:toggleSidebar}]);
   onMount(()=>{
@@ -298,7 +330,16 @@ function createBeautyShell() {
   createEffect(()=>{resize.setAttribute('aria-valuemin','240');resize.setAttribute('aria-valuemax','600');resize.setAttribute('aria-valuenow',String(sidebarWidth()));resize.hidden=collapsed();});
   createEffect(()=>{document.body.style.setProperty('--beauty-sidebar-width',collapsed()?'52px':sidebarWidth()+'px');shell.classList.toggle('beauty-collapsed',collapsed());panel.inert=collapsed();});
   createEffect(()=>renderMenu(menu()));
-  createEffect(()=>{rail.children[0].classList.toggle('beauty-rail-home',view()==='home');rail.children[1].classList.toggle('beauty-selected',view()==='recent');rail.children[2].classList.toggle('beauty-selected',view()==='projects');});
+  createEffect(()=>{
+    const settings=location.pathname==='/settings';
+    const active=settings?5:view()==='recent'?1:view()==='projects'?2:0;
+    for(const index of [0,1,2,5]){
+      rail.children[index].classList.toggle(index===0?'beauty-rail-home':'beauty-selected',active===index);
+      rail.children[index].setAttribute('aria-pressed',String(active===index));
+    }
+    panel.inert=settings||collapsed();
+    if(settings)dismissDrawer();
+  });
   const [sidebarRecords,setSidebarRecords]=createSignal([], {equals:(a,b)=>JSON.stringify(a)===JSON.stringify(b)});
   createEffect(()=>{const projectList=home.project.list();
     const live=[];const ctx=home.server.focusedContext();
@@ -320,7 +361,7 @@ function createBeautyShell() {
     const title=filter?beautyElement('div','beauty-section-title','搜索结果'):sectionTitle(all?'最近聊天':'项目',all?'recent':'projects');
     if(!filter&&!all)title.append(beautyButton('添加项目','plus',()=>{if(conn)projects.project.choose(conn);},'beauty-icon-only'));list.append(title);
     const addSession=(record,nested)=>{
-      const s=record.session; const button=beautyButton(s.title||'新聊天','',()=>sessions.session.open(s),'beauty-session '+(nested?'beauty-session-nested':''));
+      const s=record.session; const button=beautyButton(s.title||'新聊天','',()=>{dismissDrawer();sessions.session.open(s);},'beauty-session '+(nested?'beauty-session-nested':''));
       button.title=[s.title||'新聊天',s.directory,s.branch].filter(Boolean).join('\n');button.dataset.sessionId=s.id;button.dataset.currentSession=String(current.sessionId===s.id || current.id===s.id);const row=beautyElement('div','beauty-chat-row');row.append(button);beautySessionStatus(button,s,ctx);const pinned=pinList.includes(keyFor(s.id));const pin=beautyButton(pinned?'取消置顶':'置顶聊天','pin',()=>{const next=pinned?pins().filter(id=>id!==keyFor(s.id)):[keyFor(s.id),...pins()];localStorage.setItem('beauty.pins',JSON.stringify(next));setPins(next);},'beauty-icon-only beauty-pin');pin.setAttribute('aria-pressed',String(pinned));row.classList.toggle('beauty-pinned',pinned);if(pinned){const mark=beautyElement('span','beauty-session-pin');mark.innerHTML=beautyIcon('pin');mark.setAttribute('aria-label','已置顶');button.prepend(mark);}row.append(pin);list.append(row);
       const remove=beautyButton('删除会话','trash',()=>{
         const ctx=home.server.focusedContext();if(!ctx||!conn)return;
@@ -355,7 +396,7 @@ function createBeautyShell() {
         const drafts=tabs.store.filter(t=>t.type==='draft' && beautyProjectContains(project,t.directory) && (!conn || t.server===ServerConnection.key(conn)));
         for(const draft of drafts){
           const row=beautyElement('div','beauty-project-row');
-          const button=beautyButton('新聊天 · 草稿','edit',()=>tabs.select(draft),'beauty-session beauty-session-nested beauty-draft-tab');
+          const button=beautyButton('新聊天 · 草稿','edit',()=>{dismissDrawer();tabs.select(draft);},'beauty-session beauty-session-nested beauty-draft-tab');
           button.classList.toggle('beauty-selected',current.draftID===draft.draftID);row.append(button);
           const close=beautyButton('关闭草稿','plus',()=>{const index=tabs.store.findIndex(t=>t.type==='draft'&&t.draftID===draft.draftID);if(index>=0)tabs.closeTab(index);},'beauty-icon-only beauty-fold beauty-draft-close');row.append(close);list.append(row);
         }
@@ -470,17 +511,30 @@ function beautyWallpaperInit(){
     if(url)document.body.style.setProperty('--beauty-wallpaper-image','url("'+url+'")');else document.body.style.removeProperty('--beauty-wallpaper-image');
     window.dispatchEvent(new CustomEvent('beauty:wallpaper-changed',{detail:{name,url}}));
   };
+  let generation=0;
+  const reload=async()=>{
+    const id=++generation;
+    try{
+      const next=await transaction('readonly',store=>store.get('current'));
+      if(id===generation)display(next);
+    }catch{mounted=false;display(null);}
+  };
+  const publish=next=>{
+    generation++;display(next);
+    localStorage.setItem('beauty.wallpaper-change',String(Date.now()));
+  };
   return window.beautyWallpaper={
     current:()=>({name,url,custom:!!blobURL}),
     refresh:()=>display(record),
-    async mount(){if(mounted)return;mounted=true;try{display(await transaction('readonly',store=>store.get('current')));}catch{mounted=false;}},
+    reload,
+    async mount(){if(!mounted){mounted=true;await reload();}},
     async set(file){
       if(!['image/png','image/jpeg','image/webp','image/gif','image/avif','image/bmp'].includes(file.type))throw Error('请选择 PNG、JPG、WebP、GIF、AVIF 或 BMP 图片');
       if(file.size>30*1024*1024)throw Error('请选择小于 30 MB 的图片');
       const check=URL.createObjectURL(file);try{const img=new Image();img.src=check;await img.decode();}catch{throw Error('无法读取这张图片，请选择有效的图片文件');}finally{URL.revokeObjectURL(check);}
-      const record={image:file,name:file.name};await transaction('readwrite',store=>store.put(record,'current'));localStorage.setItem('beauty.wallpaper-source','custom');display(record);
+      const record={image:file,name:file.name};await transaction('readwrite',store=>store.put(record,'current'));localStorage.setItem('beauty.wallpaper-source','custom');publish(record);
     },
-    async clear(){await transaction('readwrite',store=>store.delete('current'));display(null);}
+    async clear(){await transaction('readwrite',store=>store.delete('current'));publish(null);}
   };
 }
 function beautyProjectContains(project,directory){return !!directory&&[project.worktree,...project.sandboxes||[]].some(path=>pathKey(path)===pathKey(directory));}

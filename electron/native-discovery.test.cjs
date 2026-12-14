@@ -43,8 +43,9 @@ test('Filename discovery distinguishes parser searches and refuses ambiguous pat
 
 test('Both vertical and inbox-era native sidebar conditions migrate without changing unrelated UI', { skip: !native }, () => {
   const d = discover(source);
-  const comparisons = d.parsed.nodes.filter(({ node }) => {
+  const comparisons = d.parsed.nodes.filter(({ node, parent }) => {
     if (node.type !== 'BinaryExpression' || node.start < d.layout.start || node.end > d.layout.end) return false;
+    if (parent.type === 'LogicalExpression' && source.slice(parent.start, parent.end).includes('.general.sidebarOrganize(')) return false;
     const value = node.right.value ?? node.right.quasis?.[0]?.value.cooked;
     return source.slice(node.left.start, node.left.end).endsWith('.appearance.tabLayout()') &&
       ((node.operator === '===' && value === 'vertical') || (node.operator === '!==' && value === 'horizontal'));
@@ -58,7 +59,13 @@ test('Both vertical and inbox-era native sidebar conditions migrate without chan
     const result = patch.build({ index: arc.index, read: name => name === main ? Buffer.from(changed) : arc.read(name) });
     const output = result.replacements[main].toString();
     assert(output.includes('function beautyUnrelatedTabs(p){return p.appearance.tabLayout()===`vertical`;}'));
-    assert(!output.slice(d.layout.start, d.layout.end + 50).includes(condition));
+    const layout = output.slice(output.indexOf('function '+d.layout.id.name+'('));
+    assert(layout.includes("beautyNativeRuntime('shell');"));
+    assert(!layout.slice(0,d.layout.end-d.layout.start+50).replace(/===`vertical`&&[\w$]+\.general\.sidebarOrganize\(\)/g, '').includes(condition));
+    if (source.includes('data-slot=settings-window-shell')) {
+      assert.equal(output.split("beautyNativeRuntime('settings');").length, 2);
+      assert(output.includes('.appearance.tabLayout()===`vertical`&&'), 'The native grouping preference is untouched');
+    }
     const appearance = Object.values(result.replacements).map(data => data.toString()).find(code => code.includes('window.beautyAppearanceSection({controller:'));
     assert(appearance.indexOf('settings.appearance.description') < appearance.indexOf('window.beautyAppearanceSection({controller:'), 'Native appearance heading precedes custom controls');
     assert(appearance.indexOf('window.beautyAppearanceSection({controller:') < appearance.indexOf('settings-color-scheme'), 'Custom controls precede the native font/settings group');

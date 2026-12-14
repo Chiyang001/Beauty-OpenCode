@@ -30,6 +30,19 @@ const path = require('node:path');
       assert(await page.locator('.beauty-menu-popup .beauty-button').count(), label);
       await page.keyboard.press('Escape');
     }
+    const goHome = async () => {
+      await page.locator('.beauty-rail [aria-label="主页"]').click();
+      await page.locator('.beauty-home').waitFor();
+    };
+    await page.locator('.beauty-menu-trigger').filter({hasText:'视图'}).click();
+    await page.locator('.beauty-menu-popup button').filter({hasText:'原生首页'}).click();
+    await page.locator('.beauty-home').waitFor({state:'hidden'});
+    await goHome();
+    await page.locator('.beauty-menu-trigger').filter({hasText:'文件'}).click();
+    await page.locator('.beauty-menu-popup button').filter({hasText:'服务器管理'}).click();
+    if (await page.locator('.settings-nav').count())
+      await page.locator('.settings-nav [data-value="servers"][aria-selected="true"]').waitFor();
+    await goHome();
     await page.keyboard.press('Control+b');
     await page.waitForFunction(() => document.querySelector('#beauty-shell').classList.contains('beauty-collapsed'));
     await page.keyboard.press('Control+b');
@@ -93,8 +106,30 @@ const path = require('node:path');
     assert.equal(await (await modelLabel.count() ? modelLabel : page.locator('[data-action="composer-model"]')).innerText(), previousModelLabel, 'Opening and dismissing the model list preserves the selected model');
     await capture('draft');
 
+    const desktopSize = await page.evaluate(() => ({width:innerWidth,height:innerHeight}));
+    try {
+      await page.setViewportSize({width:390,height:740});
+      await page.locator('#beauty-shell.beauty-collapsed').waitFor();
+      await page.waitForFunction(() => {
+        const shell=document.querySelector('#beauty-shell');
+        const controls=document.querySelector('[data-slot="composer-controls"]');
+        const box=document.querySelector('[data-component="composer-editor"]').getBoundingClientRect();
+        return shell.getBoundingClientRect().width <= 53 && box.right <= innerWidth &&
+          !shell.contains(document.elementFromPoint(box.left+10,box.top+5)) &&
+          (!controls || controls.scrollWidth <= controls.clientWidth);
+      });
+      await capture('draft-narrow');
+      await page.locator('.beauty-rail [aria-label="项目"]').click();
+      await page.locator('#beauty-shell:not(.beauty-collapsed)').waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('#beauty-shell.beauty-collapsed').waitFor();
+    } finally {
+      await page.setViewportSize(desktopSize);
+    }
+    await page.locator('#beauty-shell:not(.beauty-collapsed)').waitFor();
     const session = page.locator('.beauty-session[data-session-id]').first();
-    if (await session.count()) {
+    const hasSession = await session.count() > 0;
+    if (hasSession) {
       await session.click();
       await page.locator('[data-component="session-turn"]').first().waitFor();
       await page.waitForFunction(() => document.querySelectorAll('.beauty-timeline-mark').length > 0);
@@ -135,8 +170,12 @@ const path = require('node:path');
         assert.equal(await page.locator('[data-component="interface-mode"]').evaluate(node => getComputedStyle(node).display), 'none');
       if (category === 'general') {
         const panel = await page.locator('.settings-panel').innerText();
-        for (const text of ['时间轴宽度', '较窄的行便于浏览', '后台活动', '更改的文件']) assert(panel.includes(text), text);
-        for (const [title, options] of [['时间轴宽度', ['紧凑', '舒适', '宽阔']], ['后台活动', ['隐藏', '靠左', '居中', '靠右']]]) {
+        const current = panel.includes('时间线宽度');
+        for (const text of current ? ['较窄的行更易于浏览','已更改的文件','代码块自动换行','退出后继续在后台运行'] : ['时间轴宽度','较窄的行便于浏览','更改的文件']) assert(panel.includes(text), text);
+        assert(!panel.includes('界面布局'), 'No orphaned native navigation row');
+        const menus = current ? [['时间线宽度', ['专注','舒适','宽']], ['后台活动', ['隐藏','左侧','居中','右侧']]]
+          : [['时间轴宽度', ['紧凑', '舒适', '宽阔']], ['后台活动', ['隐藏', '靠左', '居中', '靠右']]];
+        for (const [title, options] of menus) {
           const row = page.locator('[data-component="settings-row"]').filter({has: page.getByText(title, {exact: true})});
           const trigger = row.locator('[aria-haspopup="listbox"]');
           const triggerId = await trigger.getAttribute('id');
@@ -207,7 +246,7 @@ const path = require('node:path');
     await page.locator('.beauty-settings-back,.settings-nav>.settings-back').click();
     await page.locator('[data-testid="settings-screen"]').waitFor({ state: 'detached' });
     assert.deepEqual(errors, [], 'No renderer exceptions during the complete flow');
-    console.log(`PASS: native home, menus, Ctrl+B, drafts, composer/model/reasoning, sessions/timeline, ${categories.length} settings categories, search, 9 presets, 8 decoded images, light/dark and keyboard selection; no renderer errors`);
+    console.log(`PASS: native home, menus, Ctrl+B, narrow drawer, drafts, composer/model/reasoning, ${hasSession?'sessions/timeline':'no session fixture'}, ${categories.length} settings categories, search, 9 presets, 8 decoded images, light/dark and keyboard selection; no renderer errors`);
   } finally {
     if (previousPreset !== undefined) await page.evaluate(value => window.beautyPresets.select(value), previousPreset).catch(() => {});
     if (previousScheme !== undefined && await page.locator('[data-action="beauty-color-scheme"]').count()) {

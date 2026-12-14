@@ -1,5 +1,5 @@
 const acorn = require("acorn");
-const {localizeChinese, localizePluginChinese, pluginLocaleFiles, commandCatalogLocalization} = require('./chinese-locale.cjs');
+const {localizeChinese, pluginObjects, pluginChanges, pluginLocaleFiles, commandCatalogLocalization} = require('./chinese-locale.cjs');
 function tree(source) {
   const ast = acorn.parse(source, {
       ecmaVersion: "latest",
@@ -74,10 +74,11 @@ function discover(source) {
     ["searchRecords:", "showDelete:", "lookup:"],
     "sessions",
   );
-  const layout = fn(
-    ["tabsWidth:", "tabsMount:", "appearance.tabLayout()"],
-    "shell",
-  );
+  const layout = one(functions.filter(({ node }) => {
+    const body = compact(node);
+    return body.includes("tabsMount:") && body.includes(".appearance.tabLayout()") &&
+      (body.includes("tabsWidth:") || (body.includes("tabsAside:") && body.includes("tabsPanel:")));
+  }), "shell").node;
   const homepage = one(
     functions.filter(
       ({ node }) =>
@@ -183,6 +184,8 @@ function discover(source) {
       useTabs: context("Tabs"),
       useLayout: context("Layout"),
       useCommand: context("Command"),
+      ...(source.includes('data-slot=settings-window-shell')
+        ? {useSettingsSurface: context('SettingsSurface')} : {}),
       useNavigate: navigate,
       useLocation: location,
       useQueryClient: variable(["NoQueryClientset"], "query"),
@@ -203,9 +206,15 @@ function removeRecentModelGroup(source) {
   const matches = tree(source).nodes.filter(({node}) => {
     if (node.type !== 'CallExpression') return false;
     const options = node.arguments[0], titles = property(options, 'titles');
-    return property(options, 'groups') && property(options, 'favorites') && property(options, 'recent') &&
-      titles && source.slice(titles.start, titles.end).includes('dialog.model.favorites') &&
+    if (!property(options, 'groups') || !property(options, 'favorites') || !property(options, 'recent')) return false;
+    if (titles) return source.slice(titles.start, titles.end).includes('dialog.model.favorites') &&
       source.slice(titles.start, titles.end).includes('dialog.model.recent');
+    // 2.5 keeps the section titles outside the picker options.
+    const controller = key => property(options, key)?.callee;
+    return property(options, 'searching') && source.includes('dialog.model.favorites') &&
+      source.includes('dialog.model.recent') && ['groups','favorites','recent'].every(key =>
+        controller(key)?.property?.name === key && controller(key).object.type === 'Identifier' &&
+        controller(key).object.name === controller('groups').object.name);
   });
   // Both the dialog and compact picker build the same provider/favorite groups.
   return edits(source, matches.map(({node}) => {
@@ -213,12 +222,12 @@ function removeRecentModelGroup(source) {
     return [recent.start, recent.end, '[]'];
   }));
 }
-function localizePairing(source) {
+function localizePairing(source, parsed, changes) {
   const property = (node, key) => node?.type === 'ObjectExpression'
     ? node.properties.find(p => (p.key?.name ?? p.key?.value) === key)?.value
     : undefined;
   const value = node => node?.value ?? (node?.quasis?.length === 1 ? node.quasis[0].value.cooked : undefined);
-  const dictionaries = tree(source).nodes.flatMap(({ node }) => {
+  const dictionaries = (parsed ?? tree(source)).nodes.flatMap(({ node }) => {
     const dictionary = property(node, 'i18n');
     if (!dictionary) return [];
     const english = property(dictionary, 'en');
@@ -260,7 +269,9 @@ function localizePairing(source) {
     expires: '将在 {{time}} 后失效',
     refresh: '刷新配对码',
   };
-  return edits(source, [[dictionary.end - 1, dictionary.end - 1, ',zh:' + JSON.stringify(zh)]]);
+  const change = [dictionary.end - 1, dictionary.end - 1, ',zh:' + JSON.stringify(zh)];
+  if (!changes) return edits(source, [change]);
+  changes.push(change);
 }
 function migrate(arc, pkg, html, script, style, source, asset, presets) {
   if (
@@ -318,10 +329,6 @@ function migrate(arc, pkg, html, script, style, source, asset, presets) {
     .replace(/\r\n/g, "\n")
     .replaceAll("window.api", "beautyDesktopApi");
   shell = shell.replace(
-    "const home=createHomeController(); const projects=createHomeProjectsController(home);",
-    "const home=createHomeController(); const projects=createHomeProjectsController(home);",
-  );
-  shell = shell.replace(
     "const refreshNames=()=>queryClient.invalidateQueries({queryKey:home.server.focusedSync().homeSessions.indexKey});",
     'const refreshNames=()=>queryClient.invalidateQueries({queryKey:["home-sessions",home.server.focused()],exact:true});',
   );
@@ -360,10 +367,6 @@ function migrate(arc, pkg, html, script, style, source, asset, presets) {
     "async function beautyDeleteProjectSessions(ctx,project,server){return beautyNativeDeleteProject(ctx,project,server); }\n" +
     shell.slice(projectEnd);
   shell = shell
-    .replace(
-      "const key=e=>{if(e.key==='Escape')setMenu(null);};",
-      "const key=e=>{if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&e.key.toLowerCase()==='b'){e.preventDefault();e.stopImmediatePropagation();setCollapsed(!collapsed());return;}if(e.key==='Escape')setMenu(null);};",
-    )
     .replaceAll(
       "document.addEventListener('keydown',key);",
       "document.addEventListener('keydown',key,true);",
@@ -373,6 +376,11 @@ function migrate(arc, pkg, html, script, style, source, asset, presets) {
       "document.removeEventListener('keydown',key,true);",
     );
   shell = shell.replaceAll("prompt-submit", "composer-submit");
+  if (bindings.useSettingsSurface) {
+    shell = shell.replace("const command=useCommand();", "const settingsSurface=useSettingsSurface();const command=useCommand();")
+      .replace("add('服务器管理…','settings',()=>navigate('/?beautyOverview=1'))",
+        "add('服务器管理…','settings',()=>settingsSurface.open('servers'))");
+  }
   shell = shell.replace("    add('永久删除','trash',()=>remove.click());", "    add('导出…','history',()=>beautyNativeExportSession(sessions,layout,command,session));\n    add('永久删除','trash',()=>remove.click());");
   shell = shell
     .replaceAll(
@@ -426,9 +434,11 @@ function migrate(arc, pkg, html, script, style, source, asset, presets) {
   const renameEnd=shell.indexOf("      document.dispatchEvent(new CustomEvent('beauty:session-renamed'",renameStart);
   if(renameStart<0||renameEnd<0)throw Error('无法定位会话菜单重命名逻辑');
   shell=shell.slice(0,renameStart)+"      if(!await sessions.session.rename(ServerConnection.key(home.server.focused()),session,value))throw Error('重命名失败');\n"+shell.slice(renameEnd);
-  const runtime = `\nfunction beautyNativeRuntime(action,payload){const ${aliases};const createHomeController=beautyNativeHome,createHomeSessionsController=beautyNativeSessions;const on=(read,run)=>()=>{const value=read();return untrack(()=>run(value));};\n${asset("theme-presets.js").toString().replaceAll("window.api", "beautyDesktopApi")}\n${shell}\n${settings}\n${bridge}\nif(action==='shell'){window.beautyAppearanceSection=props=>beautyNativeRuntime('appearance',props);window.beautyReasoningSlider=control=>beautyNativeRuntime('reasoning',control);return createBeautyShell();}if(action==='home')return BeautyHome();if(action==='appearance'){beautyPresetInit().apply(useTheme().mode());void beautyWallpaperInit().mount();return beautyAppearanceSection(payload);}if(action==='reasoning')return beautyNativeReasoningSlider(payload); }\n`;
-  const catalogLocalization = commandCatalogLocalization(source, d.parsed);
+  const runtime = `\nfunction beautyNativeRuntime(action,payload){const ${aliases};const createHomeController=beautyNativeHome,createHomeSessionsController=beautyNativeSessions;const on=(read,run)=>()=>{const value=read();return untrack(()=>run(value));};\n${asset("theme-presets.js").toString().replaceAll("window.api", "beautyDesktopApi")}\n${shell}\n${settings}\n${bridge}\nif(action==='shell'||action==='settings'){window.beautyAppearanceSection=props=>beautyNativeRuntime('appearance',props);window.beautyReasoningSlider=control=>beautyNativeRuntime('reasoning',control);return action==='settings'?beautyNativeSettingsWindow():createBeautyShell();}if(action==='home')return BeautyHome();if(action==='appearance'){beautyPresetInit().apply(useTheme().mode());void beautyWallpaperInit().mount();return beautyAppearanceSection(payload);}if(action==='reasoning')return beautyNativeReasoningSlider(payload); }\n`;
+  const plugins = pluginObjects(source, d.parsed.ast);
+  const catalogLocalization = commandCatalogLocalization(source, d.parsed, plugins);
   const changes = [
+    ...pluginChanges(plugins),
     ...catalogLocalization.changes,
     [
       d.layout.body.start + 1,
@@ -438,22 +448,42 @@ function migrate(arc, pkg, html, script, style, source, asset, presets) {
     [
       d.homepage.body.start + 1,
       d.homepage.body.start + 1,
-      `if(!${a.useLocation}().search.includes('beautyOverview=1'))return beautyNativeRuntime('home');`,
+      // Solid keeps the root component mounted on search-only navigation.
+      // Track the URL here, and let each view own its native reactive effects.
+      `const beautyRoute=${a.useLocation}();return ()=>new URLSearchParams(beautyRoute.search).get('beautyOverview')==='1'?${a.untrack}(()=>{`,
     ],
+    [d.homepage.body.end - 1, d.homepage.body.end - 1,
+      `}):${a.untrack}(()=>beautyNativeRuntime('home'));`],
   ];
+  // A detached settings window has its own renderer and never mounts MainShell.
+  if (source.includes('data-slot=settings-window-shell')) {
+    const settingsShell = functions.filter(({node}) => {
+      const body = source.slice(node.start, node.end);
+      return body.includes('settings.window.close') && body.includes('desktop.menu.closeWindow');
+    });
+    if (settingsShell.length !== 1) throw Error('独立设置窗口结构不匹配');
+    const start = settingsShell[0].node.body.start + 1;
+    changes.push([start, start, "beautyNativeRuntime('settings');"]);
+  }
   // Hide the native sidebar branch rather than modifying the user's preferences.
-  const sidebarBranches = d.parsed.nodes.filter(({ node }) => {
+  const sidebarBranches = d.parsed.nodes.filter(({ node, parent }) => {
     if (node.type !== "BinaryExpression" || node.start < d.layout.start || node.end > d.layout.end)
       return false;
     const value = node.right.value ?? node.right.quasis?.[0]?.value.cooked;
+    // The organization preference is independent of the dock visibility.
+    if (parent.type === 'LogicalExpression' && parent.left === node &&
+        source.slice(parent.right.start, parent.right.end).includes('.general.sidebarOrganize(')) return false;
     return source.slice(node.left.start, node.left.end).replace(/\s+/g, "").endsWith(".appearance.tabLayout()") &&
       ((node.operator === "===" && value === "vertical") ||
        (node.operator === "!==" && value === "horizontal"));
   });
+  // 2.5 also compares === "vertical" to decide how to organize a sidebar.
+  // Only the non-horizontal check controls whether the sidebar is mounted.
   if (sidebarBranches.length !== 1) throw Error("垂直侧栏结构不匹配");
   changes.push([sidebarBranches[0].node.start, sidebarBranches[0].node.end, "false"]);
+  localizePairing(source, d.parsed, changes);
   const replacements = {
-    [script]: Buffer.from(localizePluginChinese(localizePairing(edits(source, changes))) + catalogLocalization.runtime + runtime),
+    [script]: Buffer.from(edits(source, changes) + catalogLocalization.runtime + runtime),
     [style]: Buffer.concat([
       arc.read(style),
       Buffer.from("\n/* Beauty OpenCode native v2 full migration */\n"),
@@ -468,7 +498,7 @@ function migrate(arc, pkg, html, script, style, source, asset, presets) {
     ),
     ...presets,
   };
-  const chinesePluginFiles = pluginLocaleFiles(source);
+  const chinesePluginFiles = pluginLocaleFiles(source, plugins);
   let appearanceFound = false,
     reasoningFound = false;
   for (const name of arc.index.keys()) {
@@ -508,7 +538,8 @@ function migrate(arc, pkg, html, script, style, source, asset, presets) {
       if (!controller) throw Error("外观控制器不匹配");
       const controls = ret.argument.elements.filter(node =>
         node && chunk.slice(node.start, node.end).includes('settings-color-scheme') &&
-        chunk.slice(node.start, node.end).includes('settings-theme'));
+        (chunk.slice(node.start, node.end).includes('settings-theme') ||
+         chunk.slice(node.start, node.end).includes('settings.general.row.theme.title')));
       const headers = ret.argument.elements.filter(node =>
         node && chunk.slice(node.start, node.end).includes('settings.appearance.description'));
       if (controls.length !== 1 || headers.length !== 1 || headers[0].end > controls[0].start)
@@ -532,7 +563,7 @@ function migrate(arc, pkg, html, script, style, source, asset, presets) {
             node.type === "CallExpression" &&
             node.arguments[1]?.type === "ObjectExpression" &&
             node.arguments[1].properties.some(
-              (p) => p.key.name === "control",
+              (p) => p.key?.name === "control",
             ) &&
             chunk
               .slice(node.start, node.end)
@@ -541,7 +572,7 @@ function migrate(arc, pkg, html, script, style, source, asset, presets) {
       if (calls.length !== 1) throw Error("思考强度控制器结构不匹配");
       const call = calls[0].node,
         control = call.arguments[1].properties.find(
-          (p) => p.key.name === "control",
+          (p) => p.key?.name === "control",
         ).value;
       chunk = edits(chunk, [
         [

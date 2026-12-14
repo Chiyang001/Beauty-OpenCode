@@ -169,7 +169,25 @@ async function beautyNativeDeleteProject(ctx, project, server) {
     });
   }
 }
-function beautyNativeDecorateSettings(navigate) {
+function beautyNativeSettingsWindow() {
+  const theme = useTheme();
+  document.body.dataset.beauty = 'settings';
+  createEffect(() => {
+    document.documentElement.dataset.beautyTheme = theme.mode();
+    beautyPresetInit().apply(theme.mode());
+  });
+  const observer = new MutationObserver(() => beautyNativeDecorateSettings());
+  onMount(() => {
+    observer.observe(document.getElementById('root'), {childList:true, subtree:true});
+    beautyNativeDecorateSettings();
+  });
+  onCleanup(() => {
+    observer.disconnect();
+    delete document.body.dataset.beauty;
+    document.body.classList.remove('beauty-native-settings');
+  });
+}
+function beautyNativeDecorateSettings() {
   const screen = document.querySelector('[data-testid="settings-screen"]');
   document.body.classList.toggle("beauty-native-settings", !!screen);
   if (!screen) return;
@@ -255,8 +273,8 @@ function beautyNativeDecorateDraft(main, tabs, layout) {
     );
   const heading = hero.querySelector("h1"),
     text = tab?.directory
-      ? "我们应该在 " + getFilename(tab.directory) + " 中做些什么？"
-      : "我们开始做点什么？";
+      ? "想在 " + getFilename(tab.directory) + " 里做点什么？"
+      : "今天想做点什么？";
   if (heading.textContent !== text) heading.textContent = text;
 }
 function beautyNativeDescendants(sessions, id) {

@@ -105,7 +105,7 @@ test('2.2 draft decoration follows the composer slot and preserves managed ances
   assert.equal(slot.dataset.beautyDraftControls, '');
   assert.equal(composer.parentElement, wrapper);
   assert.equal(wordmark.hidden, true);
-  assert.equal(draft.querySelector('.beauty-welcome').querySelector('h1').textContent, '我们应该在 repo 中做些什么？');
+  assert.equal(draft.querySelector('.beauty-welcome').querySelector('h1').textContent, '想在 repo 里做点什么？');
   ctx.beautyNativeDecorateDraft(main, tabs, layout);
   assert.equal(draft.children.filter(child => child.className === 'beauty-welcome').length, 1);
 });

@@ -5,7 +5,7 @@ const keyOf = property => property.key?.name ?? property.key?.value;
 const valueOf = node => node?.type === 'Literal' ? node.value
   : node?.type === 'TemplateLiteral' && !node.expressions.length ? node.quasis[0].value.cooked : undefined;
 
-function localeObjects(source, extraOverrides) {
+function localeObjects(source, extraOverrides, ast) {
   const found = [];
   function visit(node) {
     if (!node || typeof node !== 'object') return;
@@ -22,7 +22,7 @@ function localeObjects(source, extraOverrides) {
       else if (child && typeof child === 'object') visit(child);
     }
   }
-  visit(acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'}));
+  visit(ast ?? acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'}));
   return found;
 }
 
@@ -50,7 +50,7 @@ function localizeChinese(source, extraOverrides) {
   return source;
 }
 
-function pluginObjects(source) {
+function pluginObjects(source, ast) {
   const variables = new Map(), descriptors = [];
   function visit(node) {
     if (!node || typeof node !== 'object') return;
@@ -62,31 +62,37 @@ function pluginObjects(source) {
       else if (child && typeof child === 'object') visit(child);
     }
   }
-  visit(acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'}));
+  visit(ast ?? acorn.parse(source, {ecmaVersion: 'latest', sourceType: 'module'}));
   return descriptors.flatMap(node => {
     let english = node.properties.find(p => keyOf(p) === 'en')?.value;
     if (english?.type === 'Identifier') english = variables.get(english.name);
     if (english?.type !== 'ObjectExpression') return [];
     const values = Object.fromEntries(english.properties.map(p => [keyOf(p), valueOf(p.value)]));
     const translation = translations.plugins.find(entry => entry.keys.every(key => typeof values[key] === 'string'));
-    return translation ? [{node, english: values, translation}] : [];
+    if (!translation) return [];
+    // Keep older dictionaries in the tool, but inject only keys used by this build.
+    const zh = Object.fromEntries(Object.entries(translation.zh).filter(([key]) => Object.hasOwn(values,key)));
+    return [{node, english: values, translation: {...translation, zh}}];
   });
 }
 
-function localizePluginChinese(source) {
+function pluginChanges(plugins) {
   const changes = [];
-  for (const {node, translation} of pluginObjects(source)) {
+  for (const {node, translation} of plugins) {
     if (node.properties.some(p => keyOf(p) === 'zh')) continue;
-    changes.push([node.start + 1, 'zh:' + JSON.stringify(translation.zh) + ',']);
+    changes.push([node.start + 1, node.start + 1, 'zh:' + JSON.stringify(translation.zh) + ',']);
   }
-  for (const [position, value] of changes.sort((a, b) => b[0] - a[0]))
+  return changes;
+}
+function localizePluginChinese(source) {
+  for (const [position, , value] of pluginChanges(pluginObjects(source)).sort((a, b) => b[0] - a[0]))
     source = source.slice(0, position) + value + source.slice(position);
   return source;
 }
 
-function pluginLocaleFiles(source) {
+function pluginLocaleFiles(source, plugins = pluginObjects(source)) {
   const files = new Map();
-  for (const {node, translation} of pluginObjects(source)) {
+  for (const {node, translation} of plugins) {
     const chinese = node.properties.find(p => keyOf(p) === 'zh')?.value;
     function visit(node) {
       if (!node || typeof node !== 'object') return;
@@ -104,7 +110,7 @@ function pluginLocaleFiles(source) {
   return files;
 }
 
-function commandCatalogLocalization(source, parsed) {
+function commandCatalogLocalization(source, parsed, plugins = pluginObjects(source, parsed.ast)) {
   const contexts = parsed.nodes.filter(({node}) => node.type === 'VariableDeclarator' && node.id.type === 'ObjectPattern' && node.init?.type === 'CallExpression');
   const context = name => contexts.find(({node}) => node.init.arguments[0]?.properties?.some(p => keyOf(p) === 'name' && valueOf(p.value) === name))?.node;
   const command = context('Command'), language = context('Language');
@@ -121,11 +127,14 @@ function commandCatalogLocalization(source, parsed) {
   const useLanguage = language.id.properties.find(p => keyOf(p) === 'use')?.value?.name;
   const lang = declarations.find(n => n.init?.callee?.name === useLanguage)?.id?.name;
   if (entry?.type !== 'ObjectExpression' || spread?.type !== 'Identifier' || !lang) throw Error('快捷键目录语言挂载点不匹配');
-  const labels = {};
-  const english = localeObjects(source).find(locale => locale.kind === 'app')?.values || {};
+  const labels = {
+    'Focus browser address': '聚焦浏览器地址栏',
+    'Select an element in the browser page': '选择网页中的元素',
+  };
+  const english = localeObjects(source, undefined, parsed.ast).find(locale => locale.kind === 'app')?.values || {};
   for (const [key, chinese] of Object.entries(translations.app))
     if (key.startsWith('command.') && typeof english[key] === 'string') labels[english[key]] = chinese;
-  for (const {english, translation} of pluginObjects(source))
+  for (const {english, translation} of plugins)
     for (const [key, chinese] of Object.entries(translation.zh)) if (key.startsWith('command.')) labels[english[key]] = chinese;
   const data = spread.name;
   return {
@@ -134,4 +143,4 @@ function commandCatalogLocalization(source, parsed) {
   };
 }
 
-module.exports = {localizeChinese, localizePluginChinese, localeObjects, pluginObjects, pluginLocaleFiles, commandCatalogLocalization, translations};
+module.exports = {localizeChinese, localizePluginChinese, localeObjects, pluginObjects, pluginChanges, pluginLocaleFiles, commandCatalogLocalization, translations};
