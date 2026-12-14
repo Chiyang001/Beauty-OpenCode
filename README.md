@@ -34,12 +34,10 @@ Beauty OpenCode 是为 **Windows Electron 版 OpenCode** 制作的独立布局�
 
 ## 开始使用
 
-1. 完全退出 OpenCode。
-2. 双击便携版 `Beauty-OpenCode-Electron.exe`，无需安装 Python 或 Node.js。
-3. 选择“全新改版”或“经典模式”，查看界面预览后点击“应用”。
-4. 点击“打开 OpenCode”开始使用。
-
-> 便携版通过下方构建命令生成，输出到 `dist/electron/`。本仓库保存源码与资源，不附带可执行文件，也不发布 Release 包。
+1. 前往 [GitHub Releases](https://github.com/Chiyang001/Beauty-OpenCode/releases/latest)，在 **Assets** 中下载 Windows x64 便携版 `.exe`。
+2. 完全退出 OpenCode，双击运行便携版，无需安装 Python 或 Node.js。
+3. 确认 OpenCode 安装位置，选择“全新改版”或“经典模式”，查看界面预览后点击“应用”。
+4. 等待切换完成，点击“打开 OpenCode”开始使用。
 
 ## 兼容与恢复
 
